@@ -5,7 +5,7 @@ description = "Snowpark Python Local Testing Demo"
 readme = "README.md"
 requires-python = ">=3.9"
 dependencies = [
-    "snowflake-snowpark-python[localtest]>=1.44.0",
+    "snowflake-snowpark-python[localtest]>=1.45.0",
 ]
 
 [project.optional-dependencies]
