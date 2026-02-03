@@ -1,0 +1,141 @@
+name: Version Upgrade Agent
+
+on:
+  workflow_dispatch:
+    inputs:
+      package_name:
+        description: 'アップグレードするパッケージ名 (例: snowflake-snowpark-python)'
+        required: true
+        type: string
+      target_version:
+        description: '目標バージョン (例: 1.45.0 または latest)'
+        required: true
+        type: string
+        default: 'latest'
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  upgrade-dependency:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.9'
+
+      - name: Create upgrade branch
+        id: branch
+        run: |
+          BRANCH_NAME="upgrade/${{ inputs.package_name }}-${{ inputs.target_version }}-$(date +%s)"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH_NAME"
+          echo "branch_name=$BRANCH_NAME" >> $GITHUB_OUTPUT
+
+      - name: Update dependency version
+        id: update
+        run: |
+          python .github/scripts/update_dependency.py \
+            --package "${{ inputs.package_name }}" \
+            --version "${{ inputs.target_version }}"
+
+          # Capture the changes for later analysis
+          git diff > /tmp/changes.diff
+
+          echo "## Changes Made" > /tmp/upgrade_summary.md
+          echo "\`\`\`diff" >> /tmp/upgrade_summary.md
+          cat /tmp/changes.diff >> /tmp/upgrade_summary.md
+          echo "\`\`\`" >> /tmp/upgrade_summary.md
+
+      - name: Analyze changes with Codex
+        id: codex
+        uses: openai/codex-action@v1
+        with:
+          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+          prompt: |
+            これは ${{ github.repository }} リポジトリの依存関係アップグレードです。
+
+            以下の変更を分析し、日本語で以下の情報を提供してください:
+            1. 変更内容の概要
+            2. 潜在的な破壊的変更や懸念事項
+            3. 手動レビューやテストが必要な箇所
+            4. 推奨される次のステップ
+
+            パッケージ: ${{ inputs.package_name }}
+            目標バージョン: ${{ inputs.target_version }}
+
+            変更内容:
+            ---
+            $(cat /tmp/changes.diff)
+
+      - name: Generate PR description
+        id: pr_description
+        run: |
+          cat << 'EOF' > /tmp/pr_body.md
+          # 🔄 依存関係アップグレード: ${{ inputs.package_name }} → ${{ inputs.target_version }}
+
+          このPRはVersion Upgrade Agentによって自動生成されました。
+
+          ## 📦 パッケージ情報
+          - **パッケージ**: `${{ inputs.package_name }}`
+          - **目標バージョン**: `${{ inputs.target_version }}`
+          - **ブランチ**: `${{ steps.branch.outputs.branch_name }}`
+
+          ## 📝 変更内容
+          $(cat /tmp/upgrade_summary.md)
+
+          ## 🤖 AI分析結果
+          ${{ steps.codex.outputs.response }}
+
+          ## ⚠️ アクションアイテム
+          - [ ] 変更内容を詳細にレビューする
+          - [ ] ローカルでテストを実行し、互換性を確認する
+          - [ ] 非推奨APIの使用がないか確認する
+          - [ ] 必要に応じてドキュメントを更新する
+          - [ ] すべての統合が正常に動作するか確認する
+
+          ## 🧪 テスト推奨事項
+          マージ前に以下を実施してください:
+          1. 更新された依存関係をインストール: `pip install -e .`
+          2. テストスイートを実行: `pytest`
+          3. 重要な機能を手動でテスト
+          4. 警告や非推奨の通知を確認
+
+          ---
+          🤖 *Version Upgrade Agentにより生成*
+          EOF
+
+      - name: Commit and push changes
+        run: |
+          git add -A
+          git commit -m "chore: ${{ inputs.package_name }}を${{ inputs.target_version }}にアップグレード" \
+            -m "自動依存関係アップグレード" \
+            -m "パッケージ: ${{ inputs.package_name }}" \
+            -m "バージョン: ${{ inputs.target_version }}"
+          git push origin "${{ steps.branch.outputs.branch_name }}"
+
+      - name: Create Pull Request
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh pr create \
+            --title "chore: ${{ inputs.package_name }}を${{ inputs.target_version }}にアップグレード" \
+            --body-file /tmp/pr_body.md \
+            --base main \
+            --head "${{ steps.branch.outputs.branch_name }}" \
+            --label "dependencies,automated" \
+            --assignee "${{ github.actor }}"
+
+      - name: Summary
+        if: success()
+        run: |
+          echo "✅ プルリクエストが正常に作成されました!"
+          echo "📌 ブランチ: ${{ steps.branch.outputs.branch_name }}"
+          echo "📦 パッケージ: ${{ inputs.package_name }}"
+          echo "🔢 バージョン: ${{ inputs.target_version }}"
