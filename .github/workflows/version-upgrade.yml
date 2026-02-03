@@ -77,21 +77,26 @@ jobs:
       - name: Generate PR description
         id: pr_description
         run: |
-          cat << 'EOF' > /tmp/pr_body.md
+          # Read files into variables first
+          UPGRADE_SUMMARY=$(cat /tmp/upgrade_summary.md)
+          AI_ANALYSIS='${{ steps.codex.outputs.final-message }}'
+
+          # Generate PR body with proper variable expansion
+          cat > /tmp/pr_body.md << EOF
           # 🔄 依存関係アップグレード: ${{ inputs.package_name }} → ${{ inputs.target_version }}
 
           このPRはVersion Upgrade Agentによって自動生成されました。
 
           ## 📦 パッケージ情報
-          - **パッケージ**: `${{ inputs.package_name }}`
-          - **目標バージョン**: `${{ inputs.target_version }}`
-          - **ブランチ**: `${{ steps.branch.outputs.branch_name }}`
+          - **パッケージ**: \`${{ inputs.package_name }}\`
+          - **目標バージョン**: \`${{ inputs.target_version }}\`
+          - **ブランチ**: \`${{ steps.branch.outputs.branch_name }}\`
 
           ## 📝 変更内容
-          $(cat /tmp/upgrade_summary.md)
+          ${UPGRADE_SUMMARY}
 
           ## 🤖 AI分析結果
-          ${{ steps.codex.outputs.response }}
+          ${AI_ANALYSIS}
 
           ## ⚠️ アクションアイテム
           - [ ] 変更内容を詳細にレビューする
@@ -102,8 +107,8 @@ jobs:
 
           ## 🧪 テスト推奨事項
           マージ前に以下を実施してください:
-          1. 更新された依存関係をインストール: `pip install -e .`
-          2. テストスイートを実行: `pytest`
+          1. 更新された依存関係をインストール: \`pip install -e .\`
+          2. テストスイートを実行: \`pytest\`
           3. 重要な機能を手動でテスト
           4. 警告や非推奨の通知を確認
 
@@ -129,7 +134,6 @@ jobs:
             --body-file /tmp/pr_body.md \
             --base main \
             --head "${{ steps.branch.outputs.branch_name }}" \
-            --label "dependencies,automated" \
             --assignee "${{ github.actor }}"
 
       - name: Summary
